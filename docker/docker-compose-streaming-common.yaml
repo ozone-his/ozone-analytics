@@ -267,6 +267,32 @@ services:
       analytics-migration:
         condition: service_completed_successfully
 
+  # Keeps the checkpoint store from growing without bound. Flink deletes a job's checkpoints when the
+  # job is cancelled, but never those of a job that did not end cleanly, so every crashed or rebuilt
+  # cluster leaves folders behind. Every CHECKPOINT_CLEAN_INTERVAL this removes the folders no job
+  # owns and that have been untouched for CHECKPOINT_MIN_AGE, then compacts SeaweedFS. The rules
+  # that make this safe are at the top of the script. To see what it would do without deleting:
+  #     docker exec -e CHECKPOINT_CLEAN_ONCE=true -e CHECKPOINT_CLEAN_DRY_RUN=true ozone-analytics-checkpoint-cleaner-1 sh /clean-checkpoints.sh
+  checkpoint-cleaner:
+    networks:
+      ozone-analytics:
+    image: chrislusf/seaweedfs:${SEAWEEDFS_VERSION}
+    restart: unless-stopped
+    volumes:
+      - ./seaweedfs/clean-checkpoints.sh:/clean-checkpoints.sh:ro
+    environment:
+      - FLINK_STATE_BUCKET=${FLINK_STATE_BUCKET:-flink-state-bucket}
+      - CHECKPOINT_CLEAN_INTERVAL=${CHECKPOINT_CLEAN_INTERVAL:-21600}
+      - CHECKPOINT_MIN_AGE=${CHECKPOINT_MIN_AGE:-86400}
+      - CHECKPOINT_CLEAN_DRY_RUN=${CHECKPOINT_CLEAN_DRY_RUN:-false}
+      - CHECKPOINT_CLEAN_ONCE=${CHECKPOINT_CLEAN_ONCE:-false}
+    entrypoint: [ "/bin/sh", "/clean-checkpoints.sh" ]
+    depends_on:
+      jobmanager:
+        condition: service_started
+      seaweedfs-buckets:
+        condition: service_completed_successfully
+
 volumes:
   kafka-data: ~
 networks:
